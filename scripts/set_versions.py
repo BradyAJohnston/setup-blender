@@ -201,15 +201,21 @@ def daily_env(builds: list[dict], full_version: str) -> dict:
             newest[target] = build
 
     env_vars = {f"BLEND_URL_{target}": build["url"] for target, build in newest.items()}
-    runner = newest.get(get_runner_target())
-    if runner is None:
-        print(
-            f"No daily build of {full_version} for {get_runner_target()}, caching disabled"
-        )
-        env_vars["CACHE_VERSION"] = ""
-    else:
-        env_vars["CACHE_VERSION"] = f"{full_version}-{runner['hash']}"
+    # full_version is always chosen from the runner's own builds (for_runner)
+    env_vars["CACHE_VERSION"] = f"{full_version}-{newest[get_runner_target()]['hash']}"
     return env_vars
+
+
+def for_runner(builds: list[dict]) -> list[dict]:
+    """
+    The builds for the runner's platform. Platforms aren't all published at once:
+    the builder can list a new series for Linux and Windows hours before macOS.
+    """
+    return [
+        b
+        for b in builds
+        if DAILY_TARGETS[(b["platform"], b["architecture"])] == get_runner_target()
+    ]
 
 
 # resolving --------------------------------------------------------------------
@@ -245,9 +251,17 @@ def resolve(version: str) -> dict:
 
     if lower == "daily":
         builds = get_daily_builds()
-        if not builds:
-            raise ValueError(f"No daily builds found at {DAILY_API}")
-        full_version = newest_version(builds)
+        runner_builds = for_runner(builds)
+        if not runner_builds:
+            raise ValueError(
+                f"No daily builds for {get_runner_target()} found at {DAILY_API}"
+            )
+        full_version = newest_version(runner_builds)
+        if builds and full_version != newest_version(builds):
+            print(
+                f"::warning::The newest daily, {newest_version(builds)}, has no build "
+                f"for {get_runner_target()} yet, using {full_version}"
+            )
         print(f"Using latest daily build: {full_version}")
         return daily_result(builds, full_version)
 
@@ -266,15 +280,16 @@ def resolve(version: str) -> dict:
     # The builder is asked first: it is reliable, and a series it only has alpha
     # or beta builds of isn't released, which saves asking download.blender.org
     try:
-        daily = [b for b in get_daily_builds() if matches(b["version"], requested)]
+        matching = [b for b in get_daily_builds() if matches(b["version"], requested)]
         daily_error = None
     except Unavailable as e:
         print(f"::warning::{e}")
-        daily, daily_error = [], e
+        matching, daily_error = [], e
+    daily = for_runner(matching)
     if daily and all(b["release_cycle"] in ("alpha", "beta") for b in daily):
         full_version = newest_version(daily)
         print(f"{requested} has no release yet, using daily build: {full_version}")
-        return daily_result(daily, full_version)
+        return daily_result(matching, full_version)
 
     host, versions = get_release_versions(base_version)
     released = [v for v in versions if matches(v, requested)]
@@ -284,11 +299,16 @@ def resolve(version: str) -> dict:
     if daily:
         full_version = newest_version(daily)
         print(f"{requested} is not released, using daily build: {full_version}")
-        return daily_result(daily, full_version)
+        return daily_result(matching, full_version)
     if daily_error is not None:
         # it may well be a daily build, we just couldn't ask
         raise Unavailable(f"{requested} is not released, and {daily_error}")
 
+    if matching:
+        raise ValueError(
+            f"Version {version} is not released, and its daily builds at {DAILY_API} "
+            f"have none for {get_runner_target()} yet"
+        )
     raise ValueError(
         f"Version {version} is neither a release at {host}Blender{base_version}/ "
         f"(found: {', '.join(versions) or 'none'}) nor a daily build at {DAILY_API}"
