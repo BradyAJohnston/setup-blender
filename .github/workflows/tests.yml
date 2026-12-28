@@ -16,6 +16,18 @@ jobs:
             matrix:
               version: ["daily", "latest", "4.2", "4.3", "4.4", "4.5", "5.2", "4.3.2", "4.1", "4.0.2"]
               os: [macos-latest, "ubuntu-latest", "windows-latest"]
+              # macOS arm64 runners are scarce: with every version queued at once,
+              # jobs were cancelled before getting one. The install step doesn't
+              # vary by version, so daily and latest cover it.
+              exclude:
+                - {os: macos-latest, version: "4.2"}
+                - {os: macos-latest, version: "4.3"}
+                - {os: macos-latest, version: "4.4"}
+                - {os: macos-latest, version: "4.5"}
+                - {os: macos-latest, version: "5.2"}
+                - {os: macos-latest, version: "4.3.2"}
+                - {os: macos-latest, version: "4.1"}
+                - {os: macos-latest, version: "4.0.2"}
         steps:
             - uses: actions/checkout@v7.0.1
             - name: Install Blender
